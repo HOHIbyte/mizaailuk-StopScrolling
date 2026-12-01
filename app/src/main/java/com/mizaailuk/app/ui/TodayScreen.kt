@@ -170,7 +170,7 @@ private fun buildBarPoints(state: AppState, range: ChartRange): List<Pair<String
         ChartRange.DAILY -> all.takeLast(7).map { it.dayKey.takeLast(5) to (it.totalSeconds / 60) }
         ChartRange.WEEKLY -> listOf("本週" to (all.takeLast(7).sumOf { it.totalSeconds } / 60))
         ChartRange.MONTHLY -> all.groupBy { it.dayKey.take(7) }
-            .entries.takeLast(6)
+            .entries.toList().takeLast(6)
             .map { (m, list) -> m.takeLast(2) + "月" to (list.sumOf { it.totalSeconds } / 60) }
     }
 }
