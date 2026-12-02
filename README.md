@@ -90,8 +90,3 @@
 4. 點擊 **載入未封裝項目（Load unpacked）**，選擇剛才解壓嘅資料夾即可。
 
    *Click **Load unpacked** and select the extracted folder.*
-```
-
----
-
-我已經將 `README.md` 調整為逐句中英對照，涵蓋功能亮點同埋 Android／電腦版安裝步驟。你覺得呢個雙語排版啱唔啱用，定係想再精簡少少？
