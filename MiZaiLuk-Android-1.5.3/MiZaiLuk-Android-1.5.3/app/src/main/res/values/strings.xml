@@ -1,4 +1,0 @@
-<resources>
-    <string name="app_name">咪再碌</string>
-    <string name="accessibility_desc">偵測五大短片平台（YouTube Shorts、Instagram Reels、TikTok、小紅書、抖音）並計算每日共用額度，刻意唔擋 YouTube 長片同 IG 私訊。</string>
-</resources>
