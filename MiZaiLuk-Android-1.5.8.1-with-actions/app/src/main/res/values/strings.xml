@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">咪再碌 StopScrolling</string>
+    <string name="accessibility_service_desc">偵測短片介面（YouTube Shorts、Instagram Reels 等）及你自選嘅 App，計算每日剩餘額度並於夠鐘時顯示封鎖畫面。絕不會讀取密碼、私訊內容或上傳資料。</string>
+</resources>
