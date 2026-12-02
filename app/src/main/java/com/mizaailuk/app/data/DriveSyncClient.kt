@@ -52,19 +52,14 @@ object DriveSyncClient {
                 } else {
                     val boundary = "mizaailuk_boundary_158"
                     val meta = JSONObject().put("name", "mizaailuk_sync.json").put("mimeType", "application/json").toString()
-                    val multipart = buildString {
-                        append("--$boundary
-Content-Type: application/json; charset=UTF-8
-
-$meta
-")
-                        append("--$boundary
-Content-Type: application/json; charset=UTF-8
-
-$localJson
-")
-                        append("--$boundary--")
-                    }
+                    val crlf = "\r\n"
+                    val multipart = "--" + boundary + crlf +
+                        "Content-Type: application/json; charset=UTF-8" + crlf + crlf +
+                        meta + crlf +
+                        "--" + boundary + crlf +
+                        "Content-Type: application/json; charset=UTF-8" + crlf + crlf +
+                        localJson + crlf +
+                        "--" + boundary + "--"
                     val crUrl = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart")
                     val crConn = (crUrl.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
