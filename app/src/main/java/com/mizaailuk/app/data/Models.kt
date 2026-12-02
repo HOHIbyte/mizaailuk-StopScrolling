@@ -1,78 +1,119 @@
 package com.mizaailuk.app.data
 
-enum class Platform(val id: String, val displayName: String, val returnLabel: String) {
-    YOUTUBE("youtube", "YouTube Shorts", "返回 YouTube"),
-    INSTAGRAM("instagram", "Instagram Reels", "返回 Instagram"),
-    TIKTOK("tiktok", "TikTok", "離開 TikTok"),
-    XHS("xhs", "小紅書", "返回 小紅書"),
-    DOUYIN("douyin", "抖音", "離開 抖音")
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+enum class AppLang(val code: String) {
+    ZH_HK("zh-HK"),
+    ZH_TW("zh-TW"),
+    EN("en");
+
+    companion object {
+        fun fromCode(code: String?): AppLang = when (code) {
+            "zh-TW" -> ZH_TW
+            "en" -> EN
+            else -> ZH_HK
+        }
+    }
 }
 
-enum class ToneMode(val key: String) {
+enum class TonePack(val id: String) {
     TEASE("tease"),
-    CALM("calm")
+    CALM("calm"),
+    MOM("mom"),
+    BOSS("boss");
+
+    companion object {
+        fun fromId(id: String?): TonePack = entries.firstOrNull { it.id == id } ?: TEASE
+    }
 }
 
-enum class BlockIntensity(val key: String, val title: String, val desc: String) {
-    SOFT("soft", "柔和提醒", "提示框唔會鎖死，撳外面可暫時收起，無冷卻。"),
-    LIGHT("light", "輕度強制（預設推薦）", "全畫面遮罩，返回掣有 3 秒冷卻，再鑽入短片會重鎖。"),
-    STRONG("strong", "較強強制", "首次 5 秒冷卻，當日每加時一次 +3 秒（上限 30 秒）。")
-}
-
-enum class ThemePref(val key: String) {
+enum class BlockIntensity(val id: String) {
+    SOFT("soft"),
     LIGHT("light"),
-    DARK("dark")
+    STRONG("strong");
+
+    companion object {
+        fun fromId(id: String?): BlockIntensity = entries.firstOrNull { it.id == id } ?: LIGHT
+    }
 }
 
-enum class ChartKind(val key: String) {
-    BAR("bar"),
-    PIE("pie")
+enum class PlatformTarget(val id: String, val labelHk: String, val labelEn: String) {
+    YT_SHORTS("yt_shorts", "YouTube Shorts", "YouTube Shorts"),
+    IG_REELS("ig_reels", "Instagram Reels", "Instagram Reels"),
+    TIKTOK("tiktok", "TikTok 短片", "TikTok"),
+    XHS("xhs", "小紅書", "RedNote"),
+    DOUYIN("douyin", "抖音", "Douyin");
+
+    fun displayLabel(lang: AppLang): String = if (lang == AppLang.EN) labelEn else labelHk
 }
 
-enum class ChartRange(val label: String) {
-    DAILY("每日"),
-    WEEKLY("每星期"),
-    MONTHLY("每個月")
-}
-
-data class DailyRecord(
+data class DailyHistoryEntry(
     val dayKey: String,
-    val totalSeconds: Int = 0,
-    val byPlatform: Map<String, Int> = emptyMap(),
-    val extendCount: Int = 0,
-    val bonusMinutes: Int = 0
+    val usedSeconds: Int,
+    val limitSeconds: Int,
+    val bonusSeconds: Int,
+    val extendCount: Int,
+    val breakByHour: Map<String, Int> = emptyMap()
 )
 
-data class AppState(
-    val dailyLimitMinutes: Int = 15,
-    val usedSecondsToday: Int = 0,
-    val bonusMinutesToday: Int = 0,
-    val extendCountToday: Int = 0,
-    val byPlatformToday: Map<String, Int> = emptyMap(),
-    val dayKey: String = "",
+data class MiZaiLukState(
+    val dayKey: String = todayDayKey(),
+    val deviceId: String = "android-phone",
+    val weekdayLimitSeconds: Int = 15 * 60,
+    val weekendLimitEnabled: Boolean = false,
+    val weekendLimitSeconds: Int = 30 * 60,
+    val quotaLockUntilMs: Long = 0L,
+    val quotaLockBundled: Boolean = true,
+    val curfewEnabled: Boolean = false,
+    val curfewStartMinutes: Int = 23 * 60 + 30,
+    val curfewEndMinutes: Int = 7 * 60,
+    val extendFrictionEnabled: Boolean = false,
+    val customWallMessage: String = "",
+    val usedSeconds: Int = 0,
+    val bonusSeconds: Int = 0,
+    val extendCount: Int = 0,
+    val usedByTarget: Map<String, Int> = emptyMap(),
+    val breakByHour: Map<String, Int> = emptyMap(),
+    val enabledTargets: Set<String> = PlatformTarget.entries.map { it.id }.toSet(),
+    val customPackages: List<String> = emptyList(),
+    val tone: TonePack = TonePack.TEASE,
+    val lang: AppLang = AppLang.ZH_HK,
+    val intensity: BlockIntensity = BlockIntensity.LIGHT,
+    val darkTheme: Boolean? = null,
     val showHud: Boolean = true,
-    val blockIntensity: BlockIntensity = BlockIntensity.LIGHT,
-    val tone: ToneMode = ToneMode.TEASE,
-    val theme: ThemePref = ThemePref.DARK,
-    val chartKind: ChartKind = ChartKind.BAR,
-    val warnBeforeBlock: Boolean = true,
-    val enabledPlatforms: Set<String> = Platform.entries.map { it.id }.toSet(),
-    val reentryArmedDayKey: String = "",
-    val history: List<DailyRecord> = emptyList()
+    val history: List<DailyHistoryEntry> = emptyList(),
+    val lastSyncAtMs: Long = 0L
 ) {
-    val effectiveLimitSeconds: Int
-        get() = (dailyLimitMinutes + bonusMinutesToday) * 60
+    fun isWeekendToday(): Boolean {
+        val dow = LocalDate.now().dayOfWeek.value // 6=Sat, 7=Sun
+        return dow == 6 || dow == 7
+    }
 
-    val remainingSeconds: Int
-        get() = (effectiveLimitSeconds - usedSecondsToday).coerceAtLeast(0)
+    fun activeBaseLimitSeconds(): Int =
+        if (weekendLimitEnabled && isWeekendToday()) weekendLimitSeconds else weekdayLimitSeconds
 
-    val isExhausted: Boolean
-        get() = usedSecondsToday >= effectiveLimitSeconds
+    fun allowanceSeconds(): Int = activeBaseLimitSeconds() + bonusSeconds
 
-    val cooldownSeconds: Int
-        get() = when (blockIntensity) {
-            BlockIntensity.SOFT -> 0
-            BlockIntensity.LIGHT -> 3
-            BlockIntensity.STRONG -> (5 + extendCountToday * 3).coerceAtMost(30)
-        }
+    fun remainingSeconds(): Int = (allowanceSeconds() - usedSeconds).coerceAtLeast(0)
+
+    fun isQuotaLocked(nowMs: Long = System.currentTimeMillis()): Boolean =
+        quotaLockUntilMs > nowMs
+
+    fun isCurfewActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!curfewEnabled) return false
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val nowMin = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+        val s = curfewStartMinutes
+        val e = curfewEndMinutes
+        if (s == e) return false
+        return if (s > e) nowMin >= s || nowMin < e else nowMin >= s && nowMin < e
+    }
+
+    fun isBlocking(nowMs: Long = System.currentTimeMillis()): Boolean =
+        remainingSeconds() <= 0 || isCurfewActive(nowMs)
 }
+
+fun todayDayKey(zoneId: ZoneId = ZoneId.systemDefault()): String =
+    LocalDate.now(zoneId).format(DateTimeFormatter.ISO_LOCAL_DATE)

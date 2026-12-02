@@ -1,60 +1,71 @@
 package com.mizaailuk.app.service
 
 import android.view.accessibility.AccessibilityNodeInfo
-import com.mizaailuk.app.data.Platform
+import com.mizaailuk.app.data.MiZaiLukState
+import com.mizaailuk.app.data.PlatformTarget
 
-/**
- * 根據前景 App Package 與無障礙節點 ID，區分短片頁與非短片頁（如 YouTube 長片、IG 私訊）。
- * 註：各大 App 更新版面時，部分 viewId 可能需要微調。
- */
 object ShortVideoDetector {
+    fun detectTarget(
+        pkg: String?,
+        root: AccessibilityNodeInfo?,
+        state: MiZaiLukState
+    ): String? {
+        if (pkg.isNullOrBlank()) return null
+        val p = pkg.lowercase()
 
-    fun detect(packageName: String, root: AccessibilityNodeInfo?, enabledPlatforms: Set<String>): Platform? {
-        return when (packageName) {
+        if (state.customPackages.any { it.equals(pkg, ignoreCase = true) }) {
+            return "custom:$pkg"
+        }
+
+        return when (p) {
             "com.google.android.youtube" -> {
-                if (!enabledPlatforms.contains(Platform.YOUTUBE.id)) return null
-                // 刻意不擋 YouTube 長片，只認 Shorts 播放器節點
-                if (hasAnyViewId(root, listOf(
-                        "com.google.android.youtube:id/reel_recycler",
-                        "com.google.android.youtube:id/reel_player_page_container",
-                        "com.google.android.youtube:id/reel_watch_player"
-                    ))) Platform.YOUTUBE else null
+                if (state.enabledTargets.contains(PlatformTarget.YT_SHORTS.id) && hasShortsSurface(root)) {
+                    PlatformTarget.YT_SHORTS.id
+                } else null
             }
-
             "com.instagram.android" -> {
-                if (!enabledPlatforms.contains(Platform.INSTAGRAM.id)) return null
-                // 刻意不擋 IG 私訊（Direct）
-                if (hasAnyViewId(root, listOf(
-                        "com.instagram.android:id/direct_thread_recycler_view",
-                        "com.instagram.android:id/inbox_refreshable_thread_list_recyclerview"
-                    ))) return null
-                if (hasAnyViewId(root, listOf(
-                        "com.instagram.android:id/clips_viewer_view_pager",
-                        "com.instagram.android:id/clips_video_container"
-                    ))) Platform.INSTAGRAM else null
+                if (state.enabledTargets.contains(PlatformTarget.IG_REELS.id) && hasReelsSurface(root)) {
+                    PlatformTarget.IG_REELS.id
+                } else null
             }
-
             "com.zhiliaoapp.musically", "com.ss.android.ugc.trill" -> {
-                if (!enabledPlatforms.contains(Platform.TIKTOK.id)) null else Platform.TIKTOK
+                if (state.enabledTargets.contains(PlatformTarget.TIKTOK.id)) PlatformTarget.TIKTOK.id else null
             }
-
             "com.xingin.xhs" -> {
-                if (!enabledPlatforms.contains(Platform.XHS.id)) null else Platform.XHS
+                if (state.enabledTargets.contains(PlatformTarget.XHS.id)) PlatformTarget.XHS.id else null
             }
-
             "com.ss.android.ugc.aweme" -> {
-                if (!enabledPlatforms.contains(Platform.DOUYIN.id)) null else Platform.DOUYIN
+                if (state.enabledTargets.contains(PlatformTarget.DOUYIN.id)) PlatformTarget.DOUYIN.id else null
             }
-
             else -> null
         }
     }
 
-    private fun hasAnyViewId(root: AccessibilityNodeInfo?, ids: List<String>): Boolean {
+    private fun hasShortsSurface(root: AccessibilityNodeInfo?): Boolean {
         if (root == null) return false
-        for (id in ids) {
-            val found = root.findAccessibilityNodeInfosByViewId(id)
-            if (!found.isNullOrEmpty()) return true
+        return findNodeMatch(root) { node ->
+            val vid = node.viewIdResourceName?.lowercase() ?: ""
+            val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+            vid.contains("reel") || vid.contains("shorts") || desc.contains("shorts")
+        }
+    }
+
+    private fun hasReelsSurface(root: AccessibilityNodeInfo?): Boolean {
+        if (root == null) return false
+        return findNodeMatch(root) { node ->
+            val vid = node.viewIdResourceName?.lowercase() ?: ""
+            val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+            vid.contains("reel") || desc.contains("reel")
+        }
+    }
+
+    private fun findNodeMatch(node: AccessibilityNodeInfo, predicate: (AccessibilityNodeInfo) -> Boolean): Boolean {
+        if (predicate(node)) return true
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val matched = findNodeMatch(child, predicate)
+            child.recycle()
+            if (matched) return true
         }
         return false
     }

@@ -1,88 +1,94 @@
 package com.mizaailuk.app.service
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
-import com.mizaailuk.app.data.Platform
 import com.mizaailuk.app.data.StateRepository
 
 class MiZaiLukAccessibilityService : AccessibilityService() {
-
     private lateinit var repo: StateRepository
     private lateinit var overlay: OverlayManager
     private val handler = Handler(Looper.getMainLooper())
 
-    private var activePlatform: Platform? = null
-    private var enterTimeMs: Long = 0L
+    @Volatile
+    private var activeTarget: String? = null
 
-    private val ticker = object : Runnable {
+    private val tickerRunnable = object : Runnable {
         override fun run() {
-            val p = activePlatform
-            if (p != null) {
-                val now = System.currentTimeMillis()
-                // 進入短片頁約 1 秒後開始計時
-                if (now - enterTimeMs >= 1000L) {
-                    val state = repo.state.value
-                    if (state.isExhausted) {
-                        val isReentry = state.reentryArmedDayKey == state.dayKey
-                        overlay.showBlockWall(state, p, isReentry) {
-                            repo.armReentry()
-                            // 返回主站或退回上層
-                            performGlobalAction(GLOBAL_ACTION_BACK)
-                        }
-                    } else {
-                        repo.tickSecond(p, 1)
-                        overlay.showOrUpdateHud(repo.state.value)
-                    }
+            val target = activeTarget
+            if (target != null) {
+                val updated = repo.addTick(seconds = 1, targetKey = target)
+                if (updated.isBlocking()) {
+                    overlay.hideHud()
+                    overlay.showBlockWall(updated) { goHome() }
+                } else {
+                    overlay.hideBlockWall()
+                    overlay.showHud(updated)
                 }
+            } else {
+                overlay.hideHud()
+                overlay.hideBlockWall()
             }
             handler.postDelayed(this, 1000L)
         }
     }
 
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        repo = StateRepository.get(this)
-        overlay = OverlayManager(this)
-        handler.post(ticker)
+    override fun onCreate() {
+        super.onCreate()
+        repo = StateRepository(applicationContext)
+        overlay = OverlayManager(applicationContext)
+        handler.postDelayed(tickerRunnable, 1000L)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val pkg = event?.packageName?.toString() ?: return
-        val state = repo.state.value
-        val detected = ShortVideoDetector.detect(pkg, rootInActiveWindow, state.enabledPlatforms)
+        if (event == null) return
+        val pkg = event.packageName?.toString()
+        if (pkg == applicationContext.packageName) {
+            activeTarget = null
+            overlay.hideHud()
+            overlay.hideBlockWall()
+            return
+        }
+        val state = repo.load()
+        val detected = ShortVideoDetector.detectTarget(pkg, rootInActiveWindow, state)
+        activeTarget = detected
 
-        if (detected != activePlatform) {
-            activePlatform = detected
-            if (detected != null) {
-                enterTimeMs = System.currentTimeMillis()
-                if (state.isExhausted) {
-                    val isReentry = state.reentryArmedDayKey == state.dayKey
-                    overlay.showBlockWall(state, detected, isReentry) {
-                        repo.armReentry()
-                        performGlobalAction(GLOBAL_ACTION_BACK)
-                    }
-                } else {
-                    overlay.showOrUpdateHud(state)
-                }
-            } else {
-                // 離開短片頁立即停計並收起 HUD／遮罩
+        if (detected != null) {
+            if (state.isBlocking()) {
                 overlay.hideHud()
+                overlay.showBlockWall(state) { goHome() }
+            } else {
                 overlay.hideBlockWall()
+                overlay.showHud(state)
             }
+        } else {
+            overlay.hideHud()
+            overlay.hideBlockWall()
         }
     }
 
     override fun onInterrupt() {
-        overlay.hideHud()
-        overlay.hideBlockWall()
+        activeTarget = null
+        overlay.hideAll()
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(ticker)
-        overlay.hideHud()
-        overlay.hideBlockWall()
+        handler.removeCallbacks(tickerRunnable)
+        overlay.hideAll()
         super.onDestroy()
+    }
+
+    private fun goHome() {
+        activeTarget = null
+        val home = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        try {
+            startActivity(home)
+        } catch (_: Exception) {
+        }
     }
 }

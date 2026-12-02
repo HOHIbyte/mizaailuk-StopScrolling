@@ -1,229 +1,268 @@
 package com.mizaailuk.app.data
 
 import android.content.Context
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-class StateRepository(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("duanpian_gate_prefs", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(loadState())
-    val state: StateFlow<AppState> = _state.asStateFlow()
+class StateRepository(private val context: Context) {
+    private val prefs = context.getSharedPreferences("mizaailuk_prefs", Context.MODE_PRIVATE)
 
-    companion object {
-        @Volatile
-        private var instance: StateRepository? = null
+    @Volatile
+    private var cachedState: MiZaiLukState? = null
 
-        fun get(context: Context): StateRepository {
-            return instance ?: synchronized(this) {
-                instance ?: StateRepository(context).also { instance = it }
-            }
-        }
-
-        fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    fun load(): MiZaiLukState {
+        val existing = cachedState ?: readFromPrefs()
+        val reconciled = reconcileDay(existing)
+        cachedState = reconciled
+        return reconciled
     }
 
-    private fun loadState(): AppState {
-        val raw = prefs.getString("state_json", null)
-        val today = todayKey()
-        if (raw.isNullOrBlank()) {
-            return AppState(dayKey = today)
-        }
+    private fun readFromPrefs(): MiZaiLukState {
+        val raw = prefs.getString("state_json", null) ?: return MiZaiLukState()
         return try {
             val obj = JSONObject(raw)
-            val storedDay = obj.optString("dayKey", today)
-            val historyList = parseHistory(obj.optJSONArray("history"))
-            val byPlatform = parseMap(obj.optJSONObject("byPlatformToday"))
-            val enabled = parseSet(obj.optJSONArray("enabledPlatforms"))
-                .ifEmpty { Platform.entries.map { it.id }.toSet() }
-
-            var loaded = AppState(
-                dailyLimitMinutes = obj.optInt("dailyLimitMinutes", 15).coerceIn(1, 720),
-                usedSecondsToday = obj.optInt("usedSecondsToday", 0).coerceAtLeast(0),
-                bonusMinutesToday = obj.optInt("bonusMinutesToday", 0).coerceAtLeast(0),
-                extendCountToday = obj.optInt("extendCountToday", 0).coerceAtLeast(0),
-                byPlatformToday = byPlatform,
-                dayKey = storedDay,
-                showHud = obj.optBoolean("showHud", true),
-                blockIntensity = BlockIntensity.entries.firstOrNull { it.key == obj.optString("blockIntensity") }
-                    ?: BlockIntensity.LIGHT,
-                tone = ToneMode.entries.firstOrNull { it.key == obj.optString("tone") } ?: ToneMode.TEASE,
-                theme = ThemePref.entries.firstOrNull { it.key == obj.optString("theme") } ?: ThemePref.DARK,
-                chartKind = ChartKind.entries.firstOrNull { it.key == obj.optString("chartKind") } ?: ChartKind.BAR,
-                warnBeforeBlock = obj.optBoolean("warnBeforeBlock", true),
-                enabledPlatforms = enabled,
-                reentryArmedDayKey = obj.optString("reentryArmedDayKey", ""),
-                history = historyList
-            )
-            if (storedDay != today) {
-                loaded = rolloverDay(loaded, today)
-                saveState(loaded)
+            val targetsArr = obj.optJSONArray("enabledTargets")
+            val targets = if (targetsArr != null) {
+                (0 until targetsArr.length()).mapNotNull { targetsArr.optString(it, null) }.toSet()
+            } else {
+                PlatformTarget.entries.map { it.id }.toSet()
             }
-            loaded
-        } catch (_: Exception) {
-            AppState(dayKey = today)
-        }
-    }
+            val pkgsArr = obj.optJSONArray("customPackages")
+            val pkgs = if (pkgsArr != null) {
+                (0 until pkgsArr.length()).mapNotNull { pkgsArr.optString(it, null) }.distinct()
+            } else {
+                emptyList()
+            }
+            val byTargetObj = obj.optJSONObject("usedByTarget")
+            val byTarget = mutableMapOf<String, Int>()
+            if (byTargetObj != null) {
+                for (k in byTargetObj.keys()) {
+                    byTarget[k] = byTargetObj.optInt(k, 0)
+                }
+            }
+            val hourObj = obj.optJSONObject("breakByHour")
+            val byHour = mutableMapOf<String, Int>()
+            if (hourObj != null) {
+                for (k in hourObj.keys()) {
+                    byHour[k] = hourObj.optInt(k, 0)
+                }
+            }
+            val histArr = obj.optJSONArray("history")
+            val history = mutableListOf<DailyHistoryEntry>()
+            if (histArr != null) {
+                for (i in 0 until histArr.length()) {
+                    val h = histArr.optJSONObject(i) ?: continue
+                    history.add(
+                        DailyHistoryEntry(
+                            dayKey = h.optString("dayKey", ""),
+                            usedSeconds = h.optInt("usedSeconds", 0),
+                            limitSeconds = h.optInt("limitSeconds", 900),
+                            bonusSeconds = h.optInt("bonusSeconds", 0),
+                            extendCount = h.optInt("extendCount", 0)
+                        )
+                    )
+                }
+            }
+            val darkInt = if (obj.has("darkTheme") && !obj.isNull("darkTheme")) {
+                if (obj.optBoolean("darkTheme")) true else false
+            } else null
 
-    private fun rolloverDay(old: AppState, newDay: String): AppState {
-        val updatedHistory = old.history.toMutableList()
-        if (old.dayKey.isNotBlank() && old.usedSecondsToday > 0) {
-            updatedHistory.removeAll { it.dayKey == old.dayKey }
-            updatedHistory.add(
-                DailyRecord(
-                    dayKey = old.dayKey,
-                    totalSeconds = old.usedSecondsToday,
-                    byPlatform = old.byPlatformToday,
-                    extendCount = old.extendCountToday,
-                    bonusMinutes = old.bonusMinutesToday
-                )
+            MiZaiLukState(
+                dayKey = obj.optString("dayKey", todayDayKey()),
+                deviceId = obj.optString("deviceId", "android-phone"),
+                weekdayLimitSeconds = obj.optInt("weekdayLimitSeconds", 15 * 60).coerceIn(60, 120 * 60),
+                weekendLimitEnabled = obj.optBoolean("weekendLimitEnabled", false),
+                weekendLimitSeconds = obj.optInt("weekendLimitSeconds", 30 * 60).coerceIn(60, 180 * 60),
+                quotaLockUntilMs = obj.optLong("quotaLockUntilMs", 0L),
+                quotaLockBundled = obj.optBoolean("quotaLockBundled", true),
+                curfewEnabled = obj.optBoolean("curfewEnabled", false),
+                curfewStartMinutes = obj.optInt("curfewStartMinutes", 23 * 60 + 30).coerceIn(0, 1439),
+                curfewEndMinutes = obj.optInt("curfewEndMinutes", 7 * 60).coerceIn(0, 1439),
+                extendFrictionEnabled = obj.optBoolean("extendFrictionEnabled", false),
+                customWallMessage = obj.optString("customWallMessage", "").take(60),
+                usedSeconds = obj.optInt("usedSeconds", 0).coerceAtLeast(0),
+                bonusSeconds = obj.optInt("bonusSeconds", 0).coerceAtLeast(0),
+                extendCount = obj.optInt("extendCount", 0).coerceAtLeast(0),
+                usedByTarget = byTarget,
+                breakByHour = byHour,
+                enabledTargets = targets,
+                customPackages = pkgs,
+                tone = TonePack.fromId(obj.optString("tone", "tease")),
+                lang = AppLang.fromCode(obj.optString("lang", "zh-HK")),
+                intensity = BlockIntensity.fromId(obj.optString("intensity", "light")),
+                darkTheme = darkInt,
+                showHud = obj.optBoolean("showHud", true),
+                history = history,
+                lastSyncAtMs = obj.optLong("lastSyncAtMs", 0L)
             )
+        } catch (_: Exception) {
+            MiZaiLukState()
         }
-        return old.copy(
-            dayKey = newDay,
-            usedSecondsToday = 0,
-            bonusMinutesToday = 0,
-            extendCountToday = 0,
-            byPlatformToday = emptyMap(),
-            reentryArmedDayKey = "",
-            history = updatedHistory.takeLast(200)
-        )
     }
 
-    private fun saveState(s: AppState) {
+    @Synchronized
+    fun save(state: MiZaiLukState): MiZaiLukState {
+        cachedState = state
         val obj = JSONObject().apply {
-            put("dailyLimitMinutes", s.dailyLimitMinutes)
-            put("usedSecondsToday", s.usedSecondsToday)
-            put("bonusMinutesToday", s.bonusMinutesToday)
-            put("extendCountToday", s.extendCountToday)
-            put("byPlatformToday", JSONObject(s.byPlatformToday))
-            put("dayKey", s.dayKey)
-            put("showHud", s.showHud)
-            put("blockIntensity", s.blockIntensity.key)
-            put("tone", s.tone.key)
-            put("theme", s.theme.key)
-            put("chartKind", s.chartKind.key)
-            put("warnBeforeBlock", s.warnBeforeBlock)
-            put("enabledPlatforms", JSONArray(s.enabledPlatforms.toList()))
-            put("reentryArmedDayKey", s.reentryArmedDayKey)
-            val histArr = JSONArray()
-            s.history.forEach { r ->
-                histArr.put(JSONObject().apply {
-                    put("dayKey", r.dayKey)
-                    put("totalSeconds", r.totalSeconds)
-                    put("byPlatform", JSONObject(r.byPlatform))
-                    put("extendCount", r.extendCount)
-                    put("bonusMinutes", r.bonusMinutes)
+            put("dayKey", state.dayKey)
+            put("deviceId", state.deviceId)
+            put("weekdayLimitSeconds", state.weekdayLimitSeconds)
+            put("weekendLimitEnabled", state.weekendLimitEnabled)
+            put("weekendLimitSeconds", state.weekendLimitSeconds)
+            put("quotaLockUntilMs", state.quotaLockUntilMs)
+            put("quotaLockBundled", state.quotaLockBundled)
+            put("curfewEnabled", state.curfewEnabled)
+            put("curfewStartMinutes", state.curfewStartMinutes)
+            put("curfewEndMinutes", state.curfewEndMinutes)
+            put("extendFrictionEnabled", state.extendFrictionEnabled)
+            put("customWallMessage", state.customWallMessage)
+            put("usedSeconds", state.usedSeconds)
+            put("bonusSeconds", state.bonusSeconds)
+            put("extendCount", state.extendCount)
+            put("usedByTarget", JSONObject(state.usedByTarget))
+            put("breakByHour", JSONObject(state.breakByHour))
+            put("enabledTargets", JSONArray(state.enabledTargets.toList()))
+            put("customPackages", JSONArray(state.customPackages))
+            put("tone", state.tone.id)
+            put("lang", state.lang.code)
+            put("intensity", state.intensity.id)
+            if (state.darkTheme != null) put("darkTheme", state.darkTheme) else put("darkTheme", JSONObject.NULL)
+            put("showHud", state.showHud)
+            put("lastSyncAtMs", state.lastSyncAtMs)
+            val histArray = JSONArray()
+            state.history.takeLast(730).forEach { h ->
+                histArray.put(JSONObject().apply {
+                    put("dayKey", h.dayKey)
+                    put("usedSeconds", h.usedSeconds)
+                    put("limitSeconds", h.limitSeconds)
+                    put("bonusSeconds", h.bonusSeconds)
+                    put("extendCount", h.extendCount)
                 })
             }
-            put("history", histArr)
+            put("history", histArray)
         }
         prefs.edit().putString("state_json", obj.toString()).apply()
-        _state.value = s
+        return state
     }
 
-    private fun update(transform: (AppState) -> AppState) {
-        val today = todayKey()
-        val current = if (_state.value.dayKey != today) rolloverDay(_state.value, today) else _state.value
-        val next = transform(current)
-        saveState(next)
-    }
-
-    fun tickSecond(platform: Platform, deltaSeconds: Int = 1) {
-        val clamped = deltaSeconds.coerceIn(1, 2)
-        update { s ->
-            val map = s.byPlatformToday.toMutableMap()
-            map[platform.id] = (map[platform.id] ?: 0) + clamped
-            s.copy(
-                usedSecondsToday = s.usedSecondsToday + clamped,
-                byPlatformToday = map
-            )
+    @Synchronized
+    private fun reconcileDay(state: MiZaiLukState): MiZaiLukState {
+        val nowMs = System.currentTimeMillis()
+        val today = todayDayKey()
+        var current = state
+        if (current.quotaLockUntilMs > 0L && nowMs >= current.quotaLockUntilMs) {
+            current = current.copy(quotaLockUntilMs = 0L)
         }
-    }
-
-    fun setDailyLimit(minutes: Int) = update {
-        val next = it.copy(dailyLimitMinutes = minutes.coerceIn(1, 720))
-        if (!next.isExhausted) next.copy(reentryArmedDayKey = "") else next
-    }
-
-    fun addBonusMinutes(minutes: Int): Pair<AppState, Boolean> {
-        val wasExhausted = _state.value.isExhausted
-        val add = minutes.coerceIn(1, 720)
-        update { s ->
-            val next = s.copy(
-                bonusMinutesToday = s.bonusMinutesToday + add,
-                extendCountToday = s.extendCountToday + 1
+        if (current.dayKey != today) {
+            val archived = DailyHistoryEntry(
+                dayKey = current.dayKey,
+                usedSeconds = current.usedSeconds,
+                limitSeconds = current.activeBaseLimitSeconds(),
+                bonusSeconds = current.bonusSeconds,
+                extendCount = current.extendCount,
+                breakByHour = current.breakByHour
             )
-            if (!next.isExhausted) next.copy(reentryArmedDayKey = "") else next
+            val nextHistory = (current.history.filterNot { it.dayKey == current.dayKey } + archived)
+                .sortedBy { it.dayKey }
+                .takeLast(730)
+            current = current.copy(
+                dayKey = today,
+                usedSeconds = 0,
+                bonusSeconds = 0,
+                extendCount = 0,
+                usedByTarget = emptyMap(),
+                breakByHour = emptyMap(),
+                history = nextHistory
+            )
+            return save(current)
         }
-        return _state.value to wasExhausted
+        return current
     }
 
-    fun setShowHud(show: Boolean) = update { it.copy(showHud = show) }
-    fun setBlockIntensity(intensity: BlockIntensity) = update { it.copy(blockIntensity = intensity) }
-    fun setTone(tone: ToneMode) = update { it.copy(tone = tone) }
-    fun setTheme(theme: ThemePref) = update { it.copy(theme = theme) }
-    fun setWarnBeforeBlock(warn: Boolean) = update { it.copy(warnBeforeBlock = warn) }
-    fun setChartKind(kind: ChartKind) = update { it.copy(chartKind = kind) }
-
-    fun togglePlatform(platformId: String, enabled: Boolean) = update { s ->
-        val next = s.enabledPlatforms.toMutableSet()
-        if (enabled) next.add(platformId) else next.remove(platformId)
-        s.copy(enabledPlatforms = next)
+    @Synchronized
+    fun addTick(seconds: Int = 1, targetKey: String = "short_video"): MiZaiLukState {
+        val cur = load()
+        if (cur.isBlocking()) return cur
+        val add = seconds.coerceIn(1, 2)
+        val applied = add.coerceAtMost(cur.remainingSeconds())
+        if (applied <= 0) return cur
+        val updatedMap = cur.usedByTarget.toMutableMap()
+        updatedMap[targetKey] = (updatedMap[targetKey] ?: 0) + applied
+        val nextUsed = cur.usedSeconds + applied
+        val nextHours = cur.breakByHour.toMutableMap()
+        if (cur.remainingSeconds() - applied <= 0) {
+            val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY).toString()
+            nextHours[hr] = (nextHours[hr] ?: 0) + 1
+        }
+        return save(cur.copy(usedSeconds = nextUsed, usedByTarget = updatedMap, breakByHour = nextHours))
     }
 
-    fun armReentry() = update { it.copy(reentryArmedDayKey = it.dayKey) }
-
-    fun restoreDefaults() = update { s ->
-        // 還原預設設定不會清今日用量同歷史（1.5.3 規格）
-        s.copy(
-            dailyLimitMinutes = 15,
-            showHud = true,
-            blockIntensity = BlockIntensity.LIGHT,
-            tone = ToneMode.TEASE,
-            warnBeforeBlock = true,
-            enabledPlatforms = Platform.entries.map { it.id }.toSet()
+    @Synchronized
+    fun extendToday(minutes: Int): MiZaiLukState {
+        val cur = load()
+        val addSec = minutes.coerceIn(1, 720) * 60
+        val hr = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY).toString()
+        val nextHours = cur.breakByHour.toMutableMap()
+        nextHours[hr] = (nextHours[hr] ?: 0) + 1
+        return save(
+            cur.copy(
+                bonusSeconds = cur.bonusSeconds + addSec,
+                extendCount = cur.extendCount + 1,
+                breakByHour = nextHours
+            )
         )
     }
 
-    private fun parseMap(obj: JSONObject?): Map<String, Int> {
-        if (obj == null) return emptyMap()
-        val out = mutableMapOf<String, Int>()
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val k = keys.next()
-            out[k] = obj.optInt(k, 0)
-        }
-        return out
-    }
-
-    private fun parseSet(arr: JSONArray?): Set<String> {
-        if (arr == null) return emptySet()
-        val out = mutableSetOf<String>()
-        for (i in 0 until arr.length()) out.add(arr.optString(i))
-        return out
-    }
-
-    private fun parseHistory(arr: JSONArray?): List<DailyRecord> {
-        if (arr == null) return emptyList()
-        val out = mutableListOf<DailyRecord>()
-        for (i in 0 until arr.length()) {
-            val o = arr.optJSONObject(i) ?: continue
-            out.add(
-                DailyRecord(
-                    dayKey = o.optString("dayKey"),
-                    totalSeconds = o.optInt("totalSeconds", 0),
-                    byPlatform = parseMap(o.optJSONObject("byPlatform")),
-                    extendCount = o.optInt("extendCount", 0),
-                    bonusMinutes = o.optInt("bonusMinutes", 0)
+    fun exportSyncJson(): String {
+        val s = load()
+        return JSONObject().apply {
+            put("schemaVersion", 1)
+            put("dayKey", s.dayKey)
+            put("updatedAt", System.currentTimeMillis())
+            put(
+                "devices",
+                JSONObject().put(
+                    s.deviceId,
+                    JSONObject().apply {
+                        put("label", "Android Phone")
+                        put("usedSeconds", s.usedSeconds)
+                        put("bonusSeconds", s.bonusSeconds)
+                        put("extendCount", s.extendCount)
+                        put("updatedAt", System.currentTimeMillis())
+                    }
                 )
             )
+        }.toString(2)
+    }
+
+    @Synchronized
+    fun mergeSyncJson(rawJson: String): Boolean {
+        return try {
+            val obj = JSONObject(rawJson)
+            val s = load()
+            if (obj.optString("dayKey", "") != s.dayKey) return false
+            val devs = obj.optJSONObject("devices") ?: return false
+            var maxUsed = s.usedSeconds
+            var maxBonus = s.bonusSeconds
+            var maxExt = s.extendCount
+            for (id in devs.keys()) {
+                if (id == s.deviceId) continue
+                val d = devs.optJSONObject(id) ?: continue
+                maxUsed = maxOf(maxUsed, d.optInt("usedSeconds", 0))
+                maxBonus = maxOf(maxBonus, d.optInt("bonusSeconds", 0))
+                maxExt = maxOf(maxExt, d.optInt("extendCount", 0))
+            }
+            save(
+                s.copy(
+                    usedSeconds = maxUsed,
+                    bonusSeconds = maxBonus,
+                    extendCount = maxExt,
+                    lastSyncAtMs = System.currentTimeMillis()
+                )
+            )
+            true
+        } catch (_: Exception) {
+            false
         }
-        return out
     }
 }

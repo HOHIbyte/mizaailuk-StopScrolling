@@ -2,14 +2,12 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- 深綠橫條 #1A574A -->
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
     <path
         android:fillColor="#1A574A"
-        android:pathData="M24,34h60v10h-60z" />
-    <!-- 黑色向下箭嘴 #161B1C -->
+        android:pathData="M256,285h512v84h-512z" />
     <path
         android:fillColor="#161B1C"
-        android:pathData="M49,50h10v20h10l-15,15l-15,-15h10z" />
+        android:pathData="M471,396H552V591L579,566L636.5,508L694,566L511.5,738L329,566L386.5,508L444,566L471,591Z" />
 </vector>
