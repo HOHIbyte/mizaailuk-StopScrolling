@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-HK">
+<head>
+  <meta charset="utf-8" />
+  <title>咪再碌 StopScrolling 設定</title>
+  <style>
+    body { max-width: 640px; margin: 24px auto; padding: 0 16px; background: #18191A; color: #E4E6EB; font-family: system-ui, sans-serif; }
+    .card { background: #242526; border-radius: 16px; padding: 18px; margin-bottom: 14px; }
+    h1 { font-size: 22px; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #A0A4AB; }
+    label { display: block; margin: 8px 0; font-size: 14px; }
+    input[type="text"], input[type="number"], textarea { width: 100%; box-sizing: border-box; background: #18191A; color: #E4E6EB; border: 1px solid #3A3B3C; border-radius: 10px; padding: 8px; margin-top: 4px; }
+    button { padding: 8px 16px; border-radius: 999px; border: 1px solid #3A3B3C; background: #242526; color: #E4E6EB; cursor: pointer; font-weight: 600; margin-right: 6px; margin-top: 6px; }
+    button.primary { background: #7FA9A5; color: #18191A; border: none; }
+    button.danger { background: #E06C75; color: #18191A; border: none; }
+  </style>
+</head>
+<body>
+  <h1>咪再碌 StopScrolling 設定</h1>
+  <div class="sub">由 HOHI 整 · 冇廣告、唔使登入、嘢留返喺部機</div>
+
+  <div class="card" style="margin-top:14px;">
+    <label>平日上限（1–120 分鐘）：
+      <input type="number" id="weekdayMin" min="1" max="120" value="15" />
+    </label>
+    <label><input type="checkbox" id="weekendEnabled" /> 週末分開額度（上限 180 分鐘）</label>
+    <label>週末上限（1–180 分鐘）：
+      <input type="number" id="weekendMin" min="1" max="180" value="30" />
+    </label>
+    <label><input type="checkbox" id="curfewEnabled" /> 深夜門禁（23:30 – 07:00）</label>
+    <label><input type="checkbox" id="showHud" checked /> 顯示可拖曳浮動剩餘時間膠囊</label>
+    <label>自訂封鎖牆句子（最多 60 字）：
+      <input type="text" id="customWall" maxlength="60" />
+    </label>
+    <button class="primary" id="saveBtn">儲存設定</button>
+    <span class="sub" id="saveStatus"></span>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;">🔒 時限額度鎖（鎖緊期間只准改嚴，解鎖要認輸）</div>
+    <div class="sub" id="lockStatus">目前未上鎖</div>
+    <div id="lockControls">
+      <button id="lock1">🔒 鎖 1 日</button>
+      <button id="lock7">🔒 鎖 7 日</button>
+      <button id="lockForever">🔒 直接鎖</button>
+    </div>
+    <div id="unlockControls" style="display:none;margin-top:10px;">
+      <div class="sub">逐隻字打齊「我認輸，我今日真係忍唔住要碌短片」先解到鎖：</div>
+      <input type="text" id="surrenderInput" placeholder="我認輸，我今日真係忍唔住要碌短片" />
+      <button class="danger" id="unlockBtn">認輸解鎖</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;">跨裝置備份 / 合併 JSON（對齊 Android 版）</div>
+    <button id="exportBtn">匯出 JSON</button>
+    <button id="mergeBtn">合併 JSON</button>
+    <textarea id="syncBox" rows="4" placeholder="貼上 Android 或 Chrome 匯出嘅 JSON..."></textarea>
+    <div class="sub" id="syncStatus"></div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
